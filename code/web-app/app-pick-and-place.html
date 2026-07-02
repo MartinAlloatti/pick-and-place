@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Control Robot Pick&Place BLE</title>
+    <style>
+        body { font-family: Arial, sans-serif; text-align: center; background-color: #f0f2f5; margin: 0; padding: 20px; }
+        h1 { color: #333; }
+        .card { background: white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); max-width: 400px; margin: 20px auto; }
+        button { font-size: 16px; padding: 12px 24px; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; margin: 10px; width: 80%; transition: 0.2s; }
+        .btn-connect { background-color: #007bff; color: white; }
+        .btn-disconnect { background-color: #dc3545; color: white; display: none; }
+        .btn-cmd { background-color: #28a745; color: white; width: 45%; }
+        .btn-stop { background-color: #ffc107; color: #212529; width: 93%; }
+        #status { font-size: 18px; font-weight: bold; color: #dc3545; margin: 15px 0; }
+        .sensor-container { display: flex; justify-content: space-around; margin-top: 20px; }
+        .sensor-box { background: #e9ecef; padding: 10px; border-radius: 8px; width: 15%; font-weight: bold; font-size: 14px; }
+        .active { background-color: #28a745; color: white; }
+    </style>
+</head>
+<body>
+
+    <div class="card">
+        <h1>Robot BLE Control</h1>
+        <div id="status">🔴 Desconectado</div>
+        <button id="btnConnect" class="btn-connect" onclick="conectarBLE()">Buscar y Conectar Robot</button>
+        <button id="btnDisconnect" class="btn-disconnect" onclick="desconectarBLE()">Desconectar</button>
+    </div>
+
+    <div class="card">
+        <h3>Comandos Manuales</h3>
+        <button class="btn-cmd" onclick="enviarComando('R')">Recoger (R)</button>
+        <button class="btn-cmd" onclick="enviarComando('D')">Dejar (D)</button>
+        <button class="btn-stop" onclick="enviarComando('P')">PARAR TODO (P)</button>
+    </div>
+
+    <div class="card">
+        <h3>Telemetría Infrarrojos</h3>
+        <div class="sensor-container">
+            <div id="s1" class="sensor-box">S1: 0</div>
+            <div id="s2" class="sensor-box">S2: 0</div>
+            <div id="s3" class="sensor-box">S3: 0</div>
+            <div id="s4" class="sensor-box">S4: 0</div>
+            <div id="s5" class="sensor-box">S5: 0</div>
+        </div>
+    </div>
+
+    <script>
+        const SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+        const CHARACTERISTIC_TX_UUID = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+        const CHARACTERISTIC_RX_UUID = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
+
+        let bluetoothDevice = null;
+        let rxCharacteristic = null;
+
+        async function conectarBLE() {
+            try {
+                document.getElementById('status').innerText = "⏳ Buscando...";
+                
+                bluetoothDevice = await navigator.bluetooth.requestDevice({
+                    filters: [{ name: 'PickAndPlace_BLE' }],
+                    optionalServices: [SERVICE_UUID]
+                });
+
+                const server = await bluetoothDevice.gatt.connect();
+                const service = await server.getPrimaryService(SERVICE_UUID);
+                
+                // Característica para enviar comandos (RX en el ESP32)
+                rxCharacteristic = await service.getCharacteristic(CHARACTERISTIC_RX_UUID);
+                
+                // Característica para recibir datos de sensores (TX en el ESP32)
+                const txCharacteristic = await service.getCharacteristic(CHARACTERISTIC_TX_UUID);
+                await txCharacteristic.startNotifications();
+                txCharacteristic.addEventListener('characteristicvaluechanged', manejarDatosSensores);
+
+                document.getElementById('status').innerText = "🟢 Conectado ✓";
+                document.getElementById('status').style.color = "#28a745";
+                document.getElementById('btnConnect').style.display = "none";
+                document.getElementById('btnDisconnect').style.display = "block";
+
+                bluetoothDevice.addEventListener('gattserverdisconnected', onDisconnected);
+
+            } catch (error) {
+                console.log(error);
+                document.getElementById('status').innerText = "🔴 Error de conexión";
+                document.getElementById('status').style.color = "#dc3545";
+            }
+        }
+
+        function manejarDatosSensores(event) {
+            let decoder = new TextDecoder('utf-8');
+            let datosIn = decoder.decode(event.target.value).trim();
+            let sensores = datosIn.split(',');
+
+            if(sensores.length === 5) {
+                for(let i = 0; i < 5; i++) {
+                    let id = 's' + (i + 1);
+                    let div = document.getElementById(id);
+                    div.innerText = "S" + (i + 1) + ": " + sensores[i];
+                    if(sensores[i] === "1") {
+                        div.classList.add('active');
+                    } else {
+                        div.classList.remove('active');
+                    }
+                }
+            }
+        }
+
+        async function enviarComando(comando) {
+            if (!rxCharacteristic) return;
+            try {
+                let encoder = new TextEncoder();
+                await rxCharacteristic.writeValue(encoder.encode(comando));
+                console.log("Comando enviado: " + comando);
+            } catch (error) {
+                console.log("Error enviando comando: " + error);
+            }
+        }
+
+        function desconectarBLE() {
+            if (!bluetoothDevice) return;
+            bluetoothDevice.gatt.disconnect();
+        }
+
+        function onDisconnected() {
+            document.getElementById('status').innerText = "🔴 Desconectado";
+            document.getElementById('status').style.color = "#dc3545";
+            document.getElementById('btnConnect').style.display = "block";
+            document.getElementById('btnDisconnect').style.display = "none";
+            rxCharacteristic = null;
+            // Limpiar visual de sensores
+            for(let i=1; i<=5; i++) {
+                let div = document.getElementById('s'+i);
+                div.innerText = "S"+i+": 0";
+                div.classList.remove('active');
+            }
+        }
+    </script>
+</body>
+</html>

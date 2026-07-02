@@ -1,0 +1,16 @@
+# Temporales de Arduino / PlatformIO
+.pio/
+.clang_complete
+.gcc-flags.json
+build/
+bin/
+*.local
+
+# Temporales de Node / Web (por si usaron algún entorno)
+node_modules/
+.env
+dist/
+
+# Archivos del sistema operativo
+.DS_Store
+Thumbs.db
